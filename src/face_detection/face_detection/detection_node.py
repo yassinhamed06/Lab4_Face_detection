@@ -5,6 +5,9 @@ from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
 from vision_interfaces.msg import BBox, BBoxArray
 import cv2
+import numpy as np
+from pathlib import Path
+from scipy.spatial.transform import Rotation
 
 
 class DetectionNode(Node):
@@ -15,6 +18,20 @@ class DetectionNode(Node):
         cv2.setNumThreads(1)
 
         self.bridge = CvBridge()
+
+        self.facemark = cv2.face.createFacemarkLBF()
+        self.declare_parameter('model_path', 'models/lbfmodel.yaml')
+        model_path = self.get_parameter('model_path').value
+        self.facemark.loadModel(str(Path(model_path).resolve()))
+
+        self.model_points = np.array([
+            (0.0, 0.0, 0.0),
+            (0.0, 63.6, -12.5),
+            (-43.3, -32.7, -26.0),
+            (43.3, -32.7, -26.0),
+            (-28.9, 28.9, -24.1),
+            (28.9, 28.9, -24.1)
+        ], dtype=np.float64) / 1000.0
 
         qos = QoSProfile(
             depth=1,
@@ -56,13 +73,78 @@ class DetectionNode(Node):
 
         detections = BBoxArray()
 
-        for x, y, w, h in faces:
+        height, width = frame.shape[:2]
+
+        camera_matrix = np.array([
+            [width, 0, width / 2],
+            [0, width, height / 2],
+            [0, 0, 1]
+        ], dtype=np.float64)
+
+        distortion = np.zeros((4, 1))
+
+        landmarks = None
+
+        if len(faces) > 0:
+            try:
+                success, points = self.facemark.fit(gray, faces)
+                if success:
+                    landmarks = points
+            except cv2.error as e:
+                print(e, flush=True)
+
+        for i, (x, y, w, h) in enumerate(faces):
             box = BBox()
 
             box.x = float(x)
             box.y = float(y)
             box.w = float(w)
             box.h = float(h)
+
+            box.pose_valid = False
+
+            if landmarks is not None:
+                points = landmarks[i].reshape(-1, 2)
+
+                image_points = points[
+                    [30, 8, 36, 45, 48, 54]
+                ].astype(np.float64)
+
+                success, rvec, tvec = cv2.solvePnP(
+                    self.model_points,
+                    image_points,
+                    camera_matrix,
+                    distortion,
+                    flags=cv2.SOLVEPNP_SQPNP
+                )
+
+                if success and tvec[2, 0] > 0:
+                    matrix, _ = cv2.Rodrigues(rvec)
+                    q = Rotation.from_matrix(matrix).as_quat()
+
+                    box.pose.position.x = float(tvec[0, 0])
+                    box.pose.position.y = float(tvec[1, 0])
+                    box.pose.position.z = float(tvec[2, 0])
+
+                    box.pose.orientation.x = float(q[0])
+                    box.pose.orientation.y = float(q[1])
+                    box.pose.orientation.z = float(q[2])
+                    box.pose.orientation.w = float(q[3])
+
+                    box.pose_valid = True
+
+                    cv2.drawFrameAxes(
+                        frame, camera_matrix, distortion,
+                        rvec, tvec, 0.05
+                    )
+
+                    cv2.putText(
+                        frame,
+                        f'Z: {tvec[2, 0]:.2f} m',
+                        (x, max(15, y - 8)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.4, (0, 255, 255), 1
+                    )
 
             detections.boxes.append(box)
 

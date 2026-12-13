@@ -74,3 +74,21 @@ Results
 At first, the camera output had noticeable lag. We reduced the image resolution to 320 × 240, adjusted the publishing rate and changed the image QoS settings.
 
 After these changes, the system was running at a stable rate of around 10 FPS, and the face detection became much smoother.
+
+Bonus - 3D Pose Estimation
+
+After getting face detection to work, we added a feature to estimate the position and orientation of the face in 3D.
+
+We used facial landmarks and OpenCV’s solvePnP function to estimate how far the face is from the camera and how the head is rotated.
+
+The three colored axes show the head orientation, while the distance is displayed above the green box.
+
+The position and orientation are also published through the /raw_detection topic.
+
+To install the additional dependencies:
+
+sudo apt install python3-numpy python3-scipy
+
+The landmark model is included in the models folder. Make sure to run the detection node from the repository root.
+
+Since we used a regular laptop webcam without calibration, the distance is an approximate value.
